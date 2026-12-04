@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="theme-color" content="#111827" />
   <title>Word Recall</title>
-  <link rel="stylesheet" href="styles.css?v=0.7.8" />
+  <link rel="stylesheet" href="styles.css?v=0.8.0" />
 </head>
 <body>
   <header class="app-header">
     <div>
-      <div class="eyebrow">CORE IMAGE VOCAB</div>
-      <h1>Word Recall <small class="app-version">v0.7.8</small></h1>
+      <div class="eyebrow">ENGLISH THINKING PRACTICE</div>
+      <h1>Word Recall <small class="app-version">v0.8.0</small></h1>
     </div>
     <nav>
       <button class="nav-btn active" data-view="home">学習</button>
@@ -25,9 +25,9 @@
     <section id="view-home" class="view active">
       <div class="hero card">
         <div>
-          <span class="pill">Sentence Recall</span>
-          <h2>文脈の中で、使う英語を思い出す。</h2>
-          <p>文脈タイピングと、自動で「日本語→英語」を考える瞬間英作文モードで、使う英語を定着させます。</p>
+          <span class="pill">Instant English</span>
+          <h2>英語の発想で、英文を組み立てる。</h2>
+          <p>英語の語順や発想に近い日本語から英文を組み立て、答えのコアイメージ解説で理解を深めます。</p>
         </div>
         <div class="hero-stats">
           <div><strong id="homeTotal">0</strong><span>登録単語</span></div>
@@ -35,26 +35,12 @@
           <div><strong id="homeMastered">0</strong><span>Level 5+</span></div>
         </div>
       </div>
-      <h3 class="section-title">学習モード</h3>
-      <div class="mode-grid sentence-mode-grid">
-        <button class="mode-card sentence-mode-card" data-mode="cloze">
-          <div class="mode-icon">⌨️</div>
-          <h3>文脈タイピング</h3>
-          <p><b>日本語 + 穴埋め英文 + 絵</b></p>
-          <small>空欄に入る英語を思い出して入力する</small>
-        </button>
-        <button class="mode-card sentence-mode-card" data-mode="auto-sentence">
-          <div class="mode-icon">🎧</div>
-          <h3>自動瞬間英作文</h3>
-          <p><b>日本語を聞く → 頭で英作文 → 英文を聞く</b></p>
-          <small>タイピングなし・画像なし。自己判定するまで待機。判定したらすぐ次へ</small>
-        </button>
-      </div>
+      <h3 class="section-title">学習設定</h3>
       <div class="study-options card compact">
         <label>1回の出題数
           <select id="sessionSize">
-            <option value="10">10語</option>
-            <option value="20" selected>20語</option>
+            <option value="10" selected>10語</option>
+            <option value="20">20語</option>
             <option value="30">30語</option>
             <option value="all">今日の対象をすべて</option>
           </select>
@@ -68,7 +54,7 @@
             <option value="3">3秒</option>
             <option value="5" selected>5秒</option>
             <option value="7">7秒</option>
-            <option value="10">10秒</option>
+            <option value="10" selected>10秒</option>
           </select>
         </label>
         <label>英文確認カウント
@@ -76,10 +62,18 @@
             <option value="3">3秒</option>
             <option value="5" selected>5秒</option>
             <option value="7">7秒</option>
-            <option value="10">10秒</option>
+            <option value="10" selected>10秒</option>
           </select>
         </label>
         <small>0秒でも英文は消えず、判定を待ちます。○ / × を押すとすぐ次へ。</small>
+      </div>
+      <div class="mode-grid sentence-mode-grid">
+        <button class="mode-card sentence-mode-card" data-mode="auto-sentence">
+          <div class="mode-icon">🎧</div>
+          <h3>自動瞬間英作文</h3>
+          <p><b>日本語を聞く → 頭で英作文 → 英文を聞く</b></p>
+          <small>答えと表現のコアイメージを確認。自己判定したら次へ</small>
+        </button>
       </div>
       <div id="noWordsNotice" class="empty-state hidden">
         まだ単語がありません。「単語管理」から最初の単語を登録してください。
@@ -108,6 +102,7 @@
         </div>
         <div id="autoSentenceStage" class="stage hidden">
           <p class="prompt-label">日本語を聞いて、英文を頭の中で作る</p>
+          <div id="autoPromptLabel" class="auto-prompt-label"></div>
           <div id="autoSentenceJa" class="auto-sentence-ja"></div>
           <div id="autoThinkWrap" class="auto-think-wrap">
             <div id="autoPhaseLabel" class="auto-phase-label">英文を考える</div>
@@ -122,6 +117,14 @@
               <button id="autoCorrectBtn" class="auto-judge-btn correct" type="button">○ 間違えなかった</button>
               <button id="autoWrongBtn" class="auto-judge-btn wrong" type="button">× 間違えた</button>
             </div>
+            <section id="autoExplanation" class="auto-explanation" aria-label="表現の解説">
+              <h3>なぜこの英語になる？</h3>
+              <div id="autoFocus" class="auto-focus"></div>
+              <div id="autoCore" class="auto-core"></div>
+              <div id="autoWhy" class="auto-why"></div>
+              <div id="autoNaturalJa" class="auto-natural-ja"></div>
+              <div id="autoAlternatives" class="auto-alternatives"></div>
+            </section>
             <div id="autoJudgeStatus" class="auto-judge-status" aria-live="polite"></div>
           </div>
           <div class="auto-note">正解した問題はそのセットから外れ、間違えた問題だけ繰り返します</div>
@@ -177,8 +180,9 @@
     </section>
     <section id="view-words" class="view">
       <div class="section-head">
-        <div><h2>単語管理</h2><p>単語・コアイメージ・画像・例文・類義語問題を登録/編集します。</p></div>
+        <div><h2>単語管理</h2><p>出題用日本語・模範英文・コアイメージ解説を登録／編集します。</p></div>
         <div class="head-actions">
+          <button id="exportReviewBtn" class="ghost-btn" type="button">⇧ 例文改訂用JSON</button>
           <button id="bulkImportBtn" class="ghost-btn" type="button">⇩ 一括登録</button>
           <input id="bulkImportInput" type="file" accept="application/json,.json" hidden />
           <button id="addWordBtn" class="primary-btn" type="button">＋ 単語を追加</button>
@@ -189,7 +193,7 @@
         <select id="wordSortKey" class="word-sort-select" aria-label="並び替え項目">
           <option value="alpha">アルファベット順</option>
           <option value="created">登録順</option>
-          <option value="accuracy">Recall 正解率順</option>
+          <option value="accuracy">正解率順</option>
         </select>
         <button id="wordSortDirection" class="ghost-btn" type="button">↑ A → Z</button>
       </div>
@@ -197,12 +201,12 @@
         <div class="bulk-inline-head">
           <div>
             <h3>一括登録ファイル</h3>
-            <p>英単語・例文・穴埋め英文・正解などをまとめて登録できます。画像なし更新なら既存画像はそのまま残ります。</p>
+            <p>通常登録JSONまたは例文改訂専用JSONを読み込めます。改訂専用JSONは既存IDの出題文・解説のみ更新します。</p>
           </div>
           <button type="button" id="closeBulkImport" class="icon-btn" aria-label="閉じる">×</button>
         </div>
         <div id="bulkImportPreview" class="bulk-preview"></div>
-        <fieldset class="duplicate-options">
+        <fieldset id="bulkDuplicateOptions" class="duplicate-options">
           <legend>同じ英単語がすでにある場合</legend>
           <label><input type="radio" name="duplicateMode" value="update" checked> 学習履歴を残して内容を更新</label>
           <label><input type="radio" name="duplicateMode" value="skip"> 既存単語を残してスキップ</label>
@@ -213,16 +217,18 @@
           <button type="button" id="runBulkImport" class="primary-btn" disabled>まとめて登録</button>
         </div>
       </div>
+      <div id="reviewSummary" class="review-summary"></div>
+      <label class="review-filter"><input id="reviewOnly" type="checkbox" /> 出題文・解説の未改訂カードだけ表示</label>
       <div id="wordList" class="word-list"></div>
       <div id="wordEmpty" class="empty-state hidden">登録単語はまだありません。</div>
     </section>
     <section id="view-stats" class="view">
-      <div class="section-head"><div><h2>成績</h2><p>Sentence Recall の成績と復習スケジュールを記録します。</p></div></div>
+      <div class="section-head"><div><h2>成績</h2><p>瞬間英作文（旧Recallとの共通履歴）の成績と復習スケジュールを記録します。</p></div></div>
       <div id="statsSummary" class="summary-grid"></div>
       <div class="card table-card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>単語</th><th>Level</th><th>Sentence</th><th>平均回答</th><th>Use</th><th>Connect</th><th>次回</th></tr></thead>
+            <thead><tr><th>単語</th><th>Level</th><th>共通正解率</th><th>過去の平均回答</th><th>次回</th></tr></thead>
             <tbody id="statsTable"></tbody>
           </table>
         </div>
@@ -242,30 +248,24 @@
       <div class="dialog-head"><h2 id="dialogTitle">単語を追加</h2><button type="button" id="closeDialog" class="icon-btn">×</button></div>
       <input type="hidden" id="wordId" />
       <div class="form-grid">
-        <label>英単語 <span>*</span><input id="fieldWord" required autocomplete="off" /></label>
-        <label>品詞<input id="fieldPos" placeholder="例: adjective" /></label>
-        <label class="wide">日本語のコアイメージ <span>*</span><textarea id="fieldCore" required rows="4" placeholder="単なる和訳ではなく、意味の芯を日本語で説明"></textarea></label>
-        <label class="wide">コアイメージ画像<input id="fieldImage" type="file" accept="image/*" /></label>
-        <div class="wide image-editor"><img id="imagePreview" class="hidden" alt="プレビュー" /><button type="button" id="removeImage" class="ghost-btn hidden">画像を削除</button></div>
-        <div class="form-section wide"><h3>Sentence Recall</h3><p>日本語例文と画像を見ながら、英文の空欄部分をタイピングします。</p></div>
-        <label class="wide">日本語例文<textarea id="fieldSentenceJa" rows="2" placeholder="例: 私はその仕事に応募しました。"></textarea></label>
-        <label class="wide">模範英文<textarea id="fieldSentenceEn" rows="2" placeholder="例: I applied for the job."></textarea></label>
-        <label class="wide">日本語例文の赤字部分<input id="fieldClozeJaTarget" placeholder="例: 応募しました" /></label>
-        <label class="wide">穴埋め英文<textarea id="fieldClozeSentence" rows="2" placeholder="例: I ______ the job."></textarea></label>
-        <label class="wide">空欄の正解<input id="fieldClozeAnswer" placeholder="例: applied for" /></label>
-        <div class="form-section wide"><h3>旧 USE / CONNECT データ</h3><p>旧データとの互換性のため保持します。新しい文脈タイピングでは使用しません。</p></div>
-
-        <label class="wide">別解（1行に1つ）<textarea id="fieldAlternatives" rows="3" placeholder="自然な別解があれば入力"></textarea></label>
-        <div class="form-section wide"><h3>3️⃣ CONNECT</h3><p>選択肢は2〜6個。正解を1つ選びます。</p></div>
-        <div id="connectEditor" class="wide connect-editor"></div>
-        <button type="button" id="addChoice" class="ghost-btn wide">＋ 選択肢を追加</button>
-        <label class="wide">正解後の違い・補足<textarea id="fieldConnectExplanation" rows="3" placeholder="例: anxious は先のことが気になって落ち着かない。worried は問題や悪い結果を心配している。"></textarea></label>
+        <label>重要表現 <span>*</span><input id="fieldWord" required autocomplete="off" placeholder="例: go over" /></label>
+        <label>品詞（任意）<input id="fieldPos" placeholder="例: phrasal verb" /></label>
+        <label class="wide">模範英文<textarea id="fieldSentenceEn" rows="2" placeholder="I'll go over the details before the meeting."></textarea></label>
+        <label class="wide">英語の発想に近い出題文<textarea id="fieldPromptJa" rows="3" placeholder="私は一通り確認します／その詳細を／会議の前に。"></textarea><small>主語・動作・対象・時制などを保ち、英語に組み立てやすい日本語にする。未入力なら従来の日本語訳を使います。</small></label>
+        <label class="wide">自然な日本語訳（従来の例文）<textarea id="fieldSentenceJa" rows="2" placeholder="会議前に詳細を確認します。"></textarea></label>
+        <label class="wide">表現のコアイメージ <span>*</span><textarea id="fieldCore" required rows="3" placeholder="対象を端から端まで一通り見ていくイメージ"></textarea></label>
+        <label class="wide">なぜこの英文になる？（文専用の解説）<textarea id="fieldSentenceExplanation" rows="5" placeholder="go over は詳細を一通り確認する表現。over は対象全体をたどる感覚。the details が確認対象、before the meeting がタイミング。"></textarea><small>重要表現の意味の芯・この文での使い方・必要な文法を説明します。</small></label>
+        <label class="wide">自然な別解（任意、1行に1つ）<textarea id="fieldAlternatives" rows="2"></textarea></label>
+        <details class="wide legacy-image"><summary>既存画像の確認・編集（学習では使用しません）</summary>
+          <label>コアイメージ画像<input id="fieldImage" type="file" accept="image/*" /></label>
+          <div class="image-editor"><img id="imagePreview" class="hidden" alt="プレビュー" /><button type="button" id="removeImage" class="ghost-btn hidden">画像を削除</button></div>
+        </details>
+        <div hidden><div id="connectEditor"></div><button type="button" id="addChoice">旧選択肢</button></div>
       </div>
       <div class="dialog-actions"><button type="button" id="deleteWordBtn" class="danger-btn hidden">削除</button><span class="spacer"></span><button type="button" id="cancelWord" class="ghost-btn">キャンセル</button><button type="submit" class="primary-btn">保存</button></div>
     </form>
   </dialog>
   <div id="toast" class="toast hidden"></div>
-  <script src="app.js?v=0.7.8"></script>
-  <script src="ui-v0.6.js?v=0.7.1"></script>
+  <script src="app.js?v=0.8.0"></script>
 </body>
 </html>

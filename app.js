@@ -367,12 +367,12 @@ function renderWords(){
 }
 function renderStats(){
   const total=state.words.length, attempts=state.words.reduce((s,w)=>s+w.stats.recall.attempts,0), correct=state.words.reduce((s,w)=>s+w.stats.recall.correct,0), due=state.words.filter(w=>(w.stats.nextDueAt||0)<=Date.now()).length, mastered=state.words.filter(w=>w.stats.level>=5).length;
-  $('statsSummary').innerHTML=[['登録単語',total],['Sentence 正解率',`${pct(correct,attempts)}%`],['今日の復習',due],['Level 5+',mastered]].map(([l,v])=>`<div class="summary-card"><strong>${v}</strong><span>${l}</span></div>`).join('');
+  $('statsSummary').innerHTML=[['登録単語',total],['共通正解率',`${pct(correct,attempts)}%`],['今日の復習',due],['Level 5+',mastered]].map(([l,v])=>`<div class="summary-card"><strong>${v}</strong><span>${l}</span></div>`).join('');
   $('statsTable').innerHTML=[...state.words].sort((a,b)=>(a.stats.nextDueAt||0)-(b.stats.nextDueAt||0)).map(w=>{
     const r=w.stats.recall,u=w.stats.use,c=w.stats.connect;
     const timedAttempts=Number.isFinite(r.timedAttempts)?r.timedAttempts:r.attempts;
     const avg=timedAttempts ? (r.totalMs/timedAttempts/1000).toFixed(1)+'秒':'—';
-    return `<tr><td><b>${escapeHtml(w.word)}</b></td><td>${w.stats.level}</td><td>${pct(r.correct,r.attempts)}% (${r.correct}/${r.attempts})</td><td>${avg}</td><td>${pct(u.correct,u.attempts)}%</td><td>${pct(c.correct,c.attempts)}%</td><td>${fmtDue(w.stats.nextDueAt)}</td></tr>`;
+    return `<tr><td><b>${escapeHtml(w.word)}</b></td><td>${w.stats.level}</td><td>${pct(r.correct,r.attempts)}% (${r.correct}/${r.attempts})</td><td>${avg}</td><td>${fmtDue(w.stats.nextDueAt)}</td></tr>`;
   }).join('');
 }
 
@@ -406,11 +406,11 @@ function selectMasteryIds(candidates,size){
   }).sort((a,b)=>a.key-b.key).slice(0,size==='all'?unique.length:Number(size)).map(x=>x.id);
 }
 function startStudy(mode){
-  if(!appReady)return;
+  if(!appReady || mode!=='auto-sentence')return;
   if(!state.words.length){ toast('先に単語を登録してください'); showView('words'); return; }
   const now=Date.now(), includeEarly=$('includeEarly').checked;
   const needsSentence=mode==='cloze' || mode==='auto-sentence';
-  let candidates=state.words.filter(w=>(!needsSentence || (w.sentenceJa && w.sentenceEn)) && (includeEarly || (w.stats.nextDueAt||0)<=now));
+  let candidates=state.words.filter(w=>(!needsSentence || (getStudyPrompt(w) && w.sentenceEn)) && (includeEarly || (w.stats.nextDueAt||0)<=now));
   if(!candidates.length){ toast('今日の復習対象はありません。「復習日前も追加練習」をONにできます。'); return; }
   const size=$('sessionSize').value;
   const ids=needsSentence?selectMasteryIds(candidates,size):weightedOrder(candidates).slice(0,size==='all'?candidates.length:Number(size)).map(w=>w.id);
@@ -554,6 +554,17 @@ function judgeAutoSentence(ok){
   // showAutoSentence/finishSession cancel old timers and speech first.
   nextWord();
 }
+function getStudyPrompt(w){return String(w.promptJa||'').trim() || String(w.sentenceJa||'').trim();}
+function isReviewed(w){return !!(String(w.promptJa||'').trim() && String(w.sentenceExplanation||'').trim());}
+function renderAutoExplanation(w){
+  $('autoFocus').textContent=w.word||'';
+  $('autoCore').textContent=w.core ? `コアイメージ：${w.core}` : '';
+  $('autoWhy').textContent=String(w.sentenceExplanation||'').trim() || 'この英文専用の解説は未登録です。上のコアイメージは既存カードの内容です。';
+  const natural=String(w.sentenceJa||'').trim();
+  $('autoNaturalJa').textContent=natural && natural!==getStudyPrompt(w) ? `自然な日本語訳：${natural}` : '';
+  const alternatives=(w.alternatives||[]).filter(x=>String(x).trim());
+  $('autoAlternatives').textContent=alternatives.length ? `登録済みの別解：\n${alternatives.join('\n')}` : '';
+}
 function showAutoSentence(w){
   stopAutoPlayback();
   const token=autoSequenceToken;
@@ -562,7 +573,9 @@ function showAutoSentence(w){
   hideStages();
   $('autoSentenceStage').classList.remove('hidden');
   $('stageBadge').classList.add('hidden');
-  $('autoSentenceJa').textContent=(w.sentenceJa||'').trim();
+  $('autoSentenceJa').textContent=getStudyPrompt(w);
+  $('autoPromptLabel').textContent=String(w.promptJa||'').trim()?'英語の発想に近い出題文':'従来の日本語例文（出題文未改訂）';
+  ['autoFocus','autoCore','autoWhy','autoNaturalJa','autoAlternatives'].forEach(id=>$(id).textContent='');
   $('autoSentenceEn').textContent='';
   $('autoThinkWrap').classList.remove('hidden');
   $('autoEnglishWrap').classList.add('hidden');
@@ -574,7 +587,7 @@ function showAutoSentence(w){
   $('autoJudgeStatus').textContent='';
   $('autoJudgeStatus').className='auto-judge-status';
   // Keep the full thinking time after Japanese narration, as in v0.7.7.
-  speakJapanese(w.sentenceJa,()=>{
+  speakJapanese(getStudyPrompt(w),()=>{
     if(!isCurrentAuto(token) || session.autoPhase!=='japanese')return;
     session.autoPhase='thinking';
     $('autoPhaseLabel').textContent='英文を考える';
@@ -583,6 +596,7 @@ function showAutoSentence(w){
       session.autoPhase='answer';
       $('autoThinkWrap').classList.add('hidden');
       $('autoSentenceEn').textContent=(w.sentenceEn||'').trim();
+      renderAutoExplanation(w);
       $('autoEnglishWrap').classList.remove('hidden');
       $('autoCorrectBtn').disabled=false;
       $('autoWrongBtn').disabled=false;
@@ -854,12 +868,9 @@ async function openWordDialog(id=null){
   $('fieldCore').value=w.core;
   $('fieldSentenceJa').value=w.sentenceJa;
   $('fieldSentenceEn').value=w.sentenceEn;
-  $('fieldClozeJaTarget').value=w.clozeJaTarget||'';
-  $('fieldClozeSentence').value=w.clozeSentence||'';
-  $('fieldClozeAnswer').value=w.clozeAnswer||'';
+  $('fieldPromptJa').value=w.promptJa||'';
+  $('fieldSentenceExplanation').value=w.sentenceExplanation||'';
   $('fieldAlternatives').value=(w.alternatives||[]).join('\n');
-  $('fieldConnectExplanation').value=w.connectExplanation||'';
-  renderConnectEditor(w.choices||[],w.correctChoice||0);
   $('deleteWordBtn').classList.toggle('hidden',!id);
   hideImagePreview();
   $('wordDialog').showModal();
@@ -938,22 +949,17 @@ $('wordForm').addEventListener('submit',async e=>{
   const id=$('wordId').value;
   const isNew=!id;
   let w=id?getWord(id):newWordTemplate();
+  const nextEn=$('fieldSentenceEn').value.trim();
+  if(!isNew && nextEn!==w.sentenceEn && (w.promptJa||w.sentenceExplanation) && !confirm('模範英文が変更されています。出題文・解説も新しい英文に対応していることを確認しましたか？'))return;
   w.word=$('fieldWord').value.trim();
   w.pos=$('fieldPos').value.trim();
   w.core=$('fieldCore').value.trim();
   if(!w.word||!w.core){toast('英単語とコアイメージは必須です');return;}
   w.sentenceJa=$('fieldSentenceJa').value.trim();
   w.sentenceEn=$('fieldSentenceEn').value.trim();
-  w.clozeJaTarget=$('fieldClozeJaTarget').value.trim();
-  w.clozeSentence=$('fieldClozeSentence').value.trim();
-  w.clozeAnswer=$('fieldClozeAnswer').value.trim();
+  w.promptJa=$('fieldPromptJa').value.trim();
+  w.sentenceExplanation=$('fieldSentenceExplanation').value.trim();
   w.alternatives=$('fieldAlternatives').value.split('\n').map(x=>x.trim()).filter(Boolean);
-  w.connectExplanation=$('fieldConnectExplanation').value.trim();
-  const rows=[...$('connectEditor').children];
-  w.choices=rows.map(r=>r.querySelector('.choiceText').value.trim()).filter(Boolean);
-  const checkedRow=rows.find(r=>r.querySelector('input[type=radio]').checked);
-  const checkedValue=checkedRow?.querySelector('.choiceText').value.trim();
-  w.correctChoice=Math.max(0,w.choices.indexOf(checkedValue));
   w.updatedAt=Date.now();
 
   try{
@@ -992,22 +998,49 @@ $('deleteWordBtn').onclick=async()=>{
 };
 
 
+const REVIEW_FORMAT='word-recall-sentence-review-v1';
+function reviewExport(){return {format:REVIEW_FORMAT,words:state.words.map(w=>({id:w.id,word:w.word,sentenceEn:w.sentenceEn,sentenceJa:w.sentenceJa,core:w.core,promptJa:w.promptJa||'',sentenceExplanation:w.sentenceExplanation||''}))};}
+function downloadJson(data,name){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+$('exportReviewBtn').onclick=()=>downloadJson(reviewExport(),'word-recall-sentence-review.json');
+function validateReviewPack(data){
+  if(data?.format!==REVIEW_FORMAT || !Array.isArray(data.words) || !data.words.length)throw new Error('改訂形式が不正です');
+  const ids=new Set();
+  return data.words.map(row=>{
+    const w=getWord(row.id);
+    if(!w || ids.has(row.id) || row.word!==w.word || row.sentenceEn!==w.sentenceEn)throw new Error('IDの重複・不一致、または英文が変更されています');
+    ids.add(row.id);
+    if(typeof row.promptJa!=='string'||typeof row.sentenceExplanation!=='string')throw new Error('出題文・解説の形式が不正です');
+    const promptJa=row.promptJa.trim(), sentenceExplanation=row.sentenceExplanation.trim();
+    // Blank entries from a review export are skipped, not destructive updates.
+    return {id:row.id,word:row.word,sentenceEn:row.sentenceEn,promptJa,sentenceExplanation};
+  }).filter(r=>r.promptJa && r.sentenceExplanation);
+}
+async function applyReviewPack(data){
+  const rows=validateReviewPack(data);
+  if(!rows.length)throw new Error('出題文と解説がそろったカードがありません');
+  const before=rows.map(r=>[getWord(r.id),{...getWord(r.id)}]);
+  for(const r of rows){const w=getWord(r.id);w.promptJa=r.promptJa;w.sentenceExplanation=r.sentenceExplanation;w.updatedAt=Date.now();}
+  try{await persistStateNow();}catch(err){for(const [w,old] of before){delete w.promptJa;delete w.sentenceExplanation;Object.assign(w,old);}throw err;}
+  return rows.length;
+}
 function normalizeImportPack(data){
   if(!data || !Array.isArray(data.words)) throw new Error('words がありません');
   return data.words.map(raw=>({
     word:String(raw.word||'').trim(),
-    pos:String(raw.pos||'').trim(),
+    pos:typeof raw.pos==='string'?raw.pos.trim():null,
     core:String(raw.core||'').trim(),
     imageData:(typeof raw.image==='string' && raw.image.startsWith('data:image/')) ? raw.image : null,
-    sentenceJa:String(raw.sentenceJa||'').trim(),
-    sentenceEn:String(raw.sentenceEn||'').trim(),
+    sentenceJa:typeof raw.sentenceJa==='string'?raw.sentenceJa.trim():null,
+    sentenceEn:typeof raw.sentenceEn==='string'?raw.sentenceEn.trim():null,
+    promptJa:typeof raw.promptJa==='string'?raw.promptJa.trim():null,
+    sentenceExplanation:typeof raw.sentenceExplanation==='string'?raw.sentenceExplanation.trim():null,
     clozeJaTarget:typeof raw.clozeJaTarget==='string'?raw.clozeJaTarget.trim():null,
     clozeSentence:typeof raw.clozeSentence==='string'?raw.clozeSentence.trim():null,
     clozeAnswer:typeof raw.clozeAnswer==='string'?raw.clozeAnswer.trim():null,
-    alternatives:Array.isArray(raw.alternatives)?raw.alternatives.map(x=>String(x).trim()).filter(Boolean):[],
-    choices:Array.isArray(raw.choices)?raw.choices.map(x=>String(x).trim()).filter(Boolean).slice(0,6):[],
-    correctChoice:Number.isInteger(raw.correctChoice)?raw.correctChoice:0,
-    connectExplanation:String(raw.connectExplanation||'').trim()
+    alternatives:Array.isArray(raw.alternatives)?raw.alternatives.map(x=>String(x).trim()).filter(Boolean):null,
+    choices:Array.isArray(raw.choices)?raw.choices.map(x=>String(x).trim()).filter(Boolean).slice(0,6):null,
+    correctChoice:Number.isInteger(raw.correctChoice)?raw.correctChoice:null,
+    connectExplanation:typeof raw.connectExplanation==='string'?raw.connectExplanation.trim():null
   })).filter(w=>w.word && w.core);
 }
 function resetBulkImportUi(){
@@ -1015,6 +1048,7 @@ function resetBulkImportUi(){
   $('bulkImportInput').value='';
   $('bulkImportPanel').classList.add('hidden');
   $('bulkImportPreview').innerHTML='';
+  $('bulkDuplicateOptions').classList.remove('hidden');
   $('runBulkImport').disabled=true;
 }
 function chooseBulkImportFile(){
@@ -1031,13 +1065,21 @@ $('bulkImportInput').addEventListener('change',e=>{
   reader.onload=()=>{
     try{
       const data=JSON.parse(reader.result);
+      $('bulkDuplicateOptions').classList.toggle('hidden',data.format===REVIEW_FORMAT);
+      if(data.format===REVIEW_FORMAT){
+        const rows=validateReviewPack(data);
+        if(!rows.length)throw new Error('改訂済みカードがありません');
+        pendingBulkData=data;
+        $('bulkImportPreview').textContent=`既存 ${rows.length}枚の出題文・解説を更新します。ID・英文・画像・成績は変更しません。`;
+        $('bulkImportPanel').classList.remove('hidden');$('runBulkImport').disabled=false;return;
+      }
       const words=normalizeImportPack(data);
       if(!words.length) throw new Error('登録できる単語がありません');
       pendingBulkData={...data,words};
       const withImages=words.filter(w=>w.imageData).length;
       const withUse=words.filter(w=>w.sentenceJa && w.sentenceEn).length;
-      const withConnect=words.filter(w=>w.choices.length>=2 && w.choices[w.correctChoice]).length;
-      $('bulkImportPreview').innerHTML=`<strong>${words.length}語を読み込みました</strong><div class="bulk-counts"><span>🖼️ 画像 ${withImages}</span><span>⌨️ Sentence ${withUse}</span><span>3️⃣ CONNECT ${withConnect}</span></div><div class="bulk-preview-list">${words.map(w=>escapeHtml(w.word)+(w.pos?` <small>(${escapeHtml(w.pos)})</small>`:'')).join(' / ')}</div>`;
+      const withReview=words.filter(w=>w.promptJa && w.sentenceExplanation).length;
+      $('bulkImportPreview').innerHTML=`<strong>${words.length}語を読み込みました</strong><div class="bulk-counts"><span>🖼️ 画像 ${withImages}</span><span>例文 ${withUse}</span><span>改訂済み ${withReview}</span></div><div class="bulk-preview-list">${words.map(w=>escapeHtml(w.word)+(w.pos?` <small>(${escapeHtml(w.pos)})</small>`:'')).join(' / ')}</div>`;
       $('bulkImportPanel').classList.remove('hidden');
       $('runBulkImport').disabled=false;
     }catch(err){
@@ -1059,14 +1101,20 @@ $('runBulkImport').onclick=async()=>{
   let added=0,updated=0,skipped=0;
   $('runBulkImport').disabled=true;
   try{
+    if(pendingBulkData.format===REVIEW_FORMAT){const count=await applyReviewPack(pendingBulkData);renderAll();resetBulkImportUi();toast(`出題文・解説を ${count}枚更新しました`);return;}
     for(const raw of pendingBulkData.words){
       const existing=state.words.find(w=>normalizeWord(w.word)===normalizeWord(raw.word));
       if(existing && mode==='skip'){ skipped++; continue; }
       const w=existing||newWordTemplate();
-      w.word=raw.word; w.pos=raw.pos; w.core=raw.core;
-      w.sentenceJa=raw.sentenceJa; w.sentenceEn=raw.sentenceEn; if(raw.clozeJaTarget!==null) w.clozeJaTarget=raw.clozeJaTarget; if(raw.clozeSentence!==null) w.clozeSentence=raw.clozeSentence; if(raw.clozeAnswer!==null) w.clozeAnswer=raw.clozeAnswer; w.alternatives=raw.alternatives;
-      w.choices=raw.choices; w.correctChoice=Math.min(Math.max(0,raw.correctChoice),Math.max(0,raw.choices.length-1));
-      w.connectExplanation=raw.connectExplanation; w.updatedAt=Date.now();
+      // If the model sentence changes, keep the old dedicated text archived but do not use it for a different sentence.
+      if(raw.sentenceEn!==null && raw.sentenceEn!==w.sentenceEn && (w.promptJa||w.sentenceExplanation)){
+        w.previousSentenceReview={sentenceEn:w.sentenceEn,promptJa:w.promptJa,sentenceExplanation:w.sentenceExplanation};
+        w.promptJa=''; w.sentenceExplanation='';
+      }
+      w.word=raw.word; w.core=raw.core;
+      for(const key of ['pos','sentenceJa','sentenceEn','promptJa','sentenceExplanation','clozeJaTarget','clozeSentence','clozeAnswer','alternatives','choices','connectExplanation']) if(raw[key]!==null)w[key]=raw[key];
+      if(raw.correctChoice!==null || raw.choices!==null)w.correctChoice=Math.min(Math.max(0,raw.correctChoice??w.correctChoice),Math.max(0,w.choices.length-1));
+      w.updatedAt=Date.now();
       // Image-less update packs preserve an image that the user already registered.
       if(raw.imageData){
         await putImageBlob(w.id,dataUrlToBlob(raw.imageData));
@@ -1185,3 +1233,175 @@ init().catch(err=>{
   console.error('Word Recall initialization failed',err);
   $('loadStatus').textContent='保存データを読み込めませんでした。データ保護のため操作を停止しました。同じURLで再読み込みしてください。';
 });
+
+// Integrated sorting UI (same localStorage key as v0.7.8).
+'use strict';
+
+// Word Recall v0.6 UI enhancement patch
+// - Word list sorting: alphabet / registration order / Recall accuracy
+// - Ascending / descending toggle
+// - Larger, easier-to-tap next buttons after answers
+
+(() => {
+  const SORT_PREF_KEY = 'wordRecall.wordSort.v05';
+  const DEFAULT_SORT = { key: 'alpha', dir: 'asc' };
+
+  function loadSortPref(){
+    try{
+      const saved = JSON.parse(localStorage.getItem(SORT_PREF_KEY) || 'null');
+      if(saved && ['alpha','created','accuracy'].includes(saved.key) && ['asc','desc'].includes(saved.dir)) return saved;
+    }catch(_){ }
+    return {...DEFAULT_SORT};
+  }
+
+  function saveSortPref(pref){
+    try{ localStorage.setItem(SORT_PREF_KEY, JSON.stringify(pref)); }catch(_){ }
+  }
+
+  const wordSort = loadSortPref();
+
+  function recallRate(w){
+    const r = w?.stats?.recall || {};
+    return r.attempts ? (r.correct || 0) / r.attempts : 0;
+  }
+
+  function compareWords(a,b){
+    let result = 0;
+
+    if(wordSort.key === 'created'){
+      const aTime = Number(a.createdAt || 0);
+      const bTime = Number(b.createdAt || 0);
+      result = aTime - bTime;
+      if(result === 0){
+        const ai = state.words.findIndex(w => w.id === a.id);
+        const bi = state.words.findIndex(w => w.id === b.id);
+        result = ai - bi;
+      }
+    }else if(wordSort.key === 'accuracy'){
+      result = recallRate(a) - recallRate(b);
+    }else{
+      result = String(a.word || '').localeCompare(String(b.word || ''), 'en', {sensitivity:'base'});
+    }
+
+    if(result === 0 && wordSort.key !== 'alpha'){
+      result = String(a.word || '').localeCompare(String(b.word || ''), 'en', {sensitivity:'base'});
+    }
+
+    return wordSort.dir === 'desc' ? -result : result;
+  }
+
+  function directionText(){
+    if(wordSort.key === 'alpha') return wordSort.dir === 'asc' ? '↑ A → Z' : '↓ Z → A';
+    if(wordSort.key === 'created') return wordSort.dir === 'asc' ? '↑ 古い → 新しい' : '↓ 新しい → 古い';
+    return wordSort.dir === 'asc' ? '↑ 低い → 高い' : '↓ 高い → 低い';
+  }
+
+  function syncSortControls(){
+    const select = document.getElementById('wordSortKey');
+    const toggle = document.getElementById('wordSortDirection');
+    if(select) select.value = wordSort.key;
+    if(toggle){
+      toggle.textContent = directionText();
+      toggle.setAttribute('aria-label', `並び順を反転。現在は${directionText().replace(/[↑↓]/g,'').trim()}`);
+    }
+  }
+
+  // Replace the original alphabetical-only renderer while keeping the same row design.
+  renderWords = function(){
+    const list = $('wordList');
+    list.innerHTML = '';
+    $('wordEmpty').classList.toggle('hidden', state.words.length > 0);
+
+    const reviewed=state.words.filter(isReviewed).length;
+    $('reviewSummary').textContent=`出題文・解説の改訂済み ${reviewed} / ${state.words.length}枚`;
+    const visible=$('reviewOnly').checked?state.words.filter(w=>!isReviewed(w)):state.words;
+    visible.slice().sort(compareWords).forEach(w => {
+      const el = document.createElement('div');
+      el.className = 'word-row';
+      el.innerHTML = `<div class="word-main"><strong>${escapeHtml(w.word)}</strong><small>${escapeHtml(w.pos||'')}</small></div><div class="word-core">${escapeHtml(getStudyPrompt(w)||"例文未登録")}<small class="word-en">${escapeHtml(w.sentenceEn||"")}</small><small class="review-state">${isReviewed(w)?"改訂済み":"出題文・解説 未改訂"}</small></div><div class="word-meta">Lv.${w.stats.level}<br>正解率 ${pct(w.stats.recall.correct,w.stats.recall.attempts)}%<br>${fmtDue(w.stats.nextDueAt)}</div>`;
+      el.onclick = () => openWordDialog(w.id);
+      list.appendChild(el);
+    });
+  };
+
+  const sortKey = document.getElementById('wordSortKey');
+  const sortDirection = document.getElementById('wordSortDirection');
+
+  if(sortKey){
+    sortKey.addEventListener('change', () => {
+      wordSort.key = sortKey.value;
+      saveSortPref(wordSort);
+      syncSortControls();
+      renderWords();
+    });
+  }
+
+  if(sortDirection){
+    sortDirection.addEventListener('click', () => {
+      wordSort.dir = wordSort.dir === 'asc' ? 'desc' : 'asc';
+      saveSortPref(wordSort);
+      syncSortControls();
+      renderWords();
+    });
+  }
+
+  // Styling is injected here so the existing styles.css does not need to be replaced.
+  const style = document.createElement('style');
+  style.textContent = `
+    .word-sort-bar{
+      display:flex;
+      align-items:center;
+      gap:10px;
+      flex-wrap:wrap;
+      margin:-4px 0 16px;
+      padding:12px 14px;
+      background:#fff;
+      border:1px solid var(--line);
+      border-radius:14px;
+    }
+    .word-sort-label{
+      font-size:13px;
+      font-weight:800;
+      color:#344054;
+      white-space:nowrap;
+    }
+    .word-sort-select{
+      min-height:44px;
+      border:1px solid #d0d5dd;
+      border-radius:11px;
+      background:#fff;
+      color:var(--text);
+      padding:9px 36px 9px 12px;
+      font:inherit;
+      font-weight:700;
+    }
+    #wordSortDirection{
+      min-height:44px;
+      min-width:132px;
+    }
+    #fixNext{
+      display:block;
+      width:min(100%,560px);
+      min-height:56px;
+      margin:24px auto 0;
+      padding:16px 28px;
+      font-size:17px;
+    }
+    .feedback-actions>.primary-btn:only-child{
+      min-width:min(100%,320px);
+      min-height:52px;
+      padding:14px 24px;
+    }
+    @media (max-width:640px){
+      .word-sort-bar{align-items:stretch;}
+      .word-sort-label{width:100%;}
+      .word-sort-select{flex:1;min-width:0;}
+      #wordSortDirection{flex:1;}
+      #fixNext{width:100%;}
+    }
+  `;
+  document.head.appendChild(style);
+
+  $('reviewOnly').addEventListener('change',renderWords);
+  syncSortControls();
+})();
