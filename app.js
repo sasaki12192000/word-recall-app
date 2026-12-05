@@ -347,13 +347,14 @@ function speakEnglish(text,onDone=null){ return speakText(text,'en-US',0.88,{can
 function speakJapanese(text,onDone=null){ return speakText(text,'ja-JP',0.92,{cancelFirst:true,onDone}); }
 function stopAutoPlayback(){
   autoSequenceToken++;
+  cancelClip();
   if(autoCountdownTimer){ clearInterval(autoCountdownTimer); autoCountdownTimer=null; }
   if(autoAnswerTimer){ clearInterval(autoAnswerTimer); autoAnswerTimer=null; }
   if('speechSynthesis' in window){ try{ window.speechSynthesis.cancel(); }catch(_){} }
 }
 
 
-function renderAll(){ renderHome(); renderWords(); renderStats(); }
+function renderAll(){ renderHome(); renderWords(); renderStats(); renderAudioStatus(); }
 function renderHome(){
   const now=Date.now(); $('homeTotal').textContent=state.words.length; $('homeDue').textContent=state.words.filter(w=>(w.stats.nextDueAt||0)<=now).length; $('homeMastered').textContent=state.words.filter(w=>w.stats.level>=5).length; $('noWordsNotice').classList.toggle('hidden',state.words.length>0);
 }
@@ -587,7 +588,7 @@ function showAutoSentence(w){
   $('autoJudgeStatus').textContent='';
   $('autoJudgeStatus').className='auto-judge-status';
   // Keep the full thinking time after Japanese narration, as in v0.7.7.
-  speakJapanese(getStudyPrompt(w),()=>{
+  playStudyAudio(getStudyPrompt(w),'ja',()=>{
     if(!isCurrentAuto(token) || session.autoPhase!=='japanese')return;
     session.autoPhase='thinking';
     $('autoPhaseLabel').textContent='英文を考える';
@@ -601,7 +602,7 @@ function showAutoSentence(w){
       $('autoCorrectBtn').disabled=false;
       $('autoWrongBtn').disabled=false;
       runAutoAnswerTimer(session.autoAnswerSeconds,token);
-      speakEnglish(w.sentenceEn);
+      playStudyAudio(w.sentenceEn,'en');
     });
   });
 }
@@ -1189,7 +1190,7 @@ $('importInput').addEventListener('change',e=>{
   reader.readAsText(file);
 });
 $('resetBtn').onclick=async()=>{
-  if(!confirm('本当に全データを削除しますか？この操作は元に戻せません。')) return;
+  if(!confirm('単語・画像・学習履歴を削除しますか？ AI音声は別管理です。この操作は元に戻せません。')) return;
   try{
     const empty=defaultState();
     await replaceStateAndImages(empty,[]);
@@ -1208,6 +1209,176 @@ $('resetBtn').onclick=async()=>{
   });
 });
 
+// v0.8.1: Audio is deliberately isolated from the existing card/image database.
+const AUDIO_DB='WordRecallAudioDB', AUDIO_STORE='clips';
+const AUDIO_VOICES={ja:'ja-JP-Chirp3-HD-Erinome',en:'en-US-Chirp3-HD-Rasalgethi'};
+let audioDbPromise=null, audioClips=new Map(), audioBusy=false, audioAvailable=false;
+let clipPlayer=null, clipUrl=null, clipTimer=null, playbackSerial=0;
+const audioKey=(lang,text)=>lang+'\n'+String(text||'').trim();
+function audioDb(){
+  if(!audioDbPromise) audioDbPromise=new Promise((resolve,reject)=>{
+    const req=indexedDB.open(AUDIO_DB,1);
+    req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(AUDIO_STORE))req.result.createObjectStore(AUDIO_STORE);};
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>{audioDbPromise=null;reject(req.error);};
+    req.onblocked=()=>{audioDbPromise=null;reject(new Error('音声DBが別のタブで開かれています'));};
+  });
+  return audioDbPromise;
+}
+async function loadAudioClips(){
+  // A browser without media playback can still use the original study mode.
+  if(typeof Audio==='undefined')return;
+  try{
+    const db=await audioDb();
+    const rows=await new Promise((resolve,reject)=>{
+      const req=db.transaction(AUDIO_STORE,'readonly').objectStore(AUDIO_STORE).getAll();
+      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    });
+    audioClips=new Map(rows.filter(r=>r && r.blob instanceof Blob && r.blob.size && AUDIO_VOICES[r.lang]===r.voice && typeof r.text==='string').map(r=>[audioKey(r.lang,r.text),r]));
+    audioAvailable=true;
+  }catch(err){console.warn('Audio storage unavailable',err);$('audioStatus').textContent='音声保存領域を開けません。端末音声で学習できます。';}
+  renderAudioStatus();
+}
+function audioCounts(){
+  let ready=0,missing=0,partial=0,eligible=0;
+  for(const w of state.words){const ja=getStudyPrompt(w),en=String(w.sentenceEn||'').trim();if(!ja||!en)continue;eligible++;
+    const j=audioClips.has(audioKey('ja',ja)),e=audioClips.has(audioKey('en',en));
+    if(j&&e)ready++;else{missing++;if(j||e)partial++;}
+  }
+  return {ready,missing,partial,eligible};
+}
+function renderAudioStatus(){
+  if(!$('audioSummary'))return;
+  const {ready,missing,partial,eligible}=audioCounts();
+  $('audioSummary').textContent=`AI音声登録済み ${ready} / ${eligible}枚 ｜ 未登録 ${missing}枚${partial?'（片側のみ '+partial+'枚）':''}`;
+  $('audioImportBtn').disabled=!audioAvailable||audioBusy;
+  $('audioMissingBtn').disabled=!audioAvailable||audioBusy||!missing;
+  $('audioClearBtn').disabled=!audioAvailable||audioBusy||!audioClips.size;
+}
+function audioSpeed(){const n=Number($('audioSpeed')?.value||1);return [0.75,0.85,1,1.15,1.25].includes(n)?n:1;}
+function cancelClip(){
+  playbackSerial++;
+  if(clipTimer!==null){clearTimeout(clipTimer);clipTimer=null;}
+  if(clipPlayer){clipPlayer.onended=null;clipPlayer.onerror=null;try{clipPlayer.pause();clipPlayer.removeAttribute('src');clipPlayer.load();}catch(_){}}
+  if(clipUrl){URL.revokeObjectURL(clipUrl);clipUrl=null;}
+}
+function playStudyAudio(text,lang,onDone=null){
+  cancelClip();
+  try{window.speechSynthesis?.cancel();}catch(_){}
+  const serial=playbackSerial;
+  let finished=false, fellBack=false;
+  const done=()=>{if(serial!==playbackSerial||finished)return;finished=true;if(onDone)onDone();};
+  const fallback=()=>{
+    if(serial!==playbackSerial||finished||fellBack)return;
+    fellBack=true;
+    if(clipTimer!==null){clearTimeout(clipTimer);clipTimer=null;}
+    if(clipPlayer){clipPlayer.onended=null;clipPlayer.onerror=null;try{clipPlayer.pause();clipPlayer.removeAttribute('src');clipPlayer.load();}catch(_){}}
+    if(clipUrl){URL.revokeObjectURL(clipUrl);clipUrl=null;}
+    $('autoAudioSource').textContent='端末音声';
+    speakText(text,lang==='ja'?'ja-JP':'en-US',(lang==='ja'?0.92:0.88)*audioSpeed(),{onDone:done});
+  };
+  const row=audioClips.get(audioKey(lang,text));
+  if(!row||typeof Audio==='undefined'){fallback();return;}
+  try{
+    // Reuse the same media element for the whole session (important on iOS).
+    if(!clipPlayer)clipPlayer=new Audio();
+    clipUrl=URL.createObjectURL(row.blob);
+    clipPlayer.src=clipUrl;
+    clipPlayer.playbackRate=audioSpeed();
+    clipPlayer.onended=()=>{if(serial!==playbackSerial)return;clearTimeout(clipTimer);clipTimer=null;done();};
+    clipPlayer.onerror=fallback;
+    $('autoAudioSource').textContent=lang==='ja'?'AI音声・日本語':'AI音声・英語';
+    clipTimer=setTimeout(fallback,120000);
+    const p=clipPlayer.play();if(p&&p.catch)p.catch(fallback);
+  }catch(err){console.warn('AI audio playback failed',err);fallback();}
+}
+// ZIP reader for the generator's ZIP_STORED format. No external dependency.
+const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1)?(0xedb88320^(n>>>1)):(n>>>1);return n>>>0;});
+function crc32(bytes){let c=0xffffffff;for(const b of bytes)c=crcTable[(c^b)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
+function parseAudioZip(buffer){
+  const bytes=new Uint8Array(buffer),v=new DataView(buffer),len=bytes.length;
+  const u16=p=>v.getUint16(p,true),u32=p=>v.getUint32(p,true);
+  const fail=()=>{throw new Error('ZIPが破損しているか、音声生成ツール以外のZIPです。');};
+  if(len<22||len>200*1024*1024)fail();
+  let end=-1;for(let p=len-22;p>=Math.max(0,len-65557);p--){if(u32(p)===0x06054b50&&p+22+u16(p+20)===len){end=p;break;}}
+  if(end<0||u16(end+4)||u16(end+6)||u16(end+8)!==u16(end+10))fail();
+  const count=u16(end+10),size=u32(end+12),start=u32(end+16);
+  if(!count||count>20000||start+size!==end)fail();
+  const decoder=new TextDecoder('utf-8',{fatal:true}),entries=new Map();let p=start;
+  for(let i=0;i<count;i++){
+    if(p+46>end||u32(p)!==0x02014b50)fail();
+    const flags=u16(p+8),method=u16(p+10),crc=u32(p+16),packed=u32(p+20),plain=u32(p+24),nl=u16(p+28),xl=u16(p+30),cl=u16(p+32),off=u32(p+42);
+    if((flags&~0x800)||method!==0||packed!==plain||p+46+nl+xl+cl>end||off+30>start||u32(off)!==0x04034b50)fail();
+    const name=decoder.decode(bytes.subarray(p+46,p+46+nl));
+    if(name!=='manifest.json'&&!/^audio\/[a-f0-9]{64}\.mp3$/.test(name))fail();
+    const lnl=u16(off+26),lxl=u16(off+28),at=off+30+lnl+lxl;
+    if(at+plain>start||u16(off+6)!==flags||u16(off+8)!==method||u32(off+14)!==crc||u32(off+18)!==packed||u32(off+22)!==plain||decoder.decode(bytes.subarray(off+30,off+30+lnl))!==name||entries.has(name))fail();
+    const data=bytes.subarray(at,at+plain);if(crc32(data)!==crc)fail();entries.set(name,data);p+=46+nl+xl+cl;
+  }
+  if(p!==end||!entries.has('manifest.json'))fail();return entries;
+}
+async function validateAudioPack(buffer,words=state.words){
+  const entries=parseAudioZip(buffer),m=JSON.parse(new TextDecoder().decode(entries.get('manifest.json')));
+  if(m.format!=='word-recall-audio-v1'||m.voices?.ja!==AUDIO_VOICES.ja||m.voices?.en!==AUDIO_VOICES.en||!Array.isArray(m.cards)||!m.cards.length||m.cards.length>10000)throw new Error('音声マニフェストの形式・音声種類が違います。');
+  const ids=new Map(words.map(w=>[w.id,w])),seen=new Set(),verified=new Map(),rows=new Map();let matched=0,skipped=0;
+  for(const c of m.cards){
+    if(!c||typeof c.id!=='string'||seen.has(c.id))throw new Error('音声カードIDが不正です。');seen.add(c.id);
+    for(const [lang,field] of [['ja','promptJa'],['en','sentenceEn']]){
+      const text=c[field],filename=c[lang];
+      if(typeof text!=='string'||!text||typeof filename!=='string'||!/^[a-f0-9]{64}\.mp3$/.test(filename))throw new Error('音声の文章またはファイル名が不正です。');
+      const key=audioKey(lang,text);const data=entries.get('audio/'+filename);
+      if(!data||data.length<4||!((data[0]===255&&(data[1]&224)===224)||(data[0]===73&&data[1]===68&&data[2]===51)))throw new Error('MP3がありません、または不正です。');
+      if(!verified.has(key)){
+        const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(AUDIO_VOICES[lang]+'\n'+text));
+        const expected=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')+'.mp3';verified.set(key,expected);
+      }
+      if(verified.get(key)!==filename)throw new Error('文章と音声の識別子が一致しません。');
+    }
+    const w=ids.get(c.id);
+    if(!w||getStudyPrompt(w)!==c.promptJa||String(w.sentenceEn||'').trim()!==c.sentenceEn){skipped++;continue;}
+    matched++;
+    for(const [lang,field] of [['ja','promptJa'],['en','sentenceEn']]){
+      const text=c[field],key=audioKey(lang,text);
+      if(!rows.has(key))rows.set(key,{lang,text,voice:AUDIO_VOICES[lang],blob:new Blob([entries.get('audio/'+c[lang])],{type:'audio/mpeg'})});
+    }
+  }
+  if(!matched)throw new Error('現在のカードID・文章と一致する音声がありません。');
+  return {rows,matched,skipped};
+}
+async function writeAudioRows(rows,clear=false){
+  const db=await audioDb();
+  await new Promise((resolve,reject)=>{
+    const tx=db.transaction(AUDIO_STORE,'readwrite'),s=tx.objectStore(AUDIO_STORE);
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('音声保存を中断しました'));
+    try{if(clear)s.clear();else for(const [key,row] of rows)s.put(row,key);}catch(e){try{tx.abort();}catch(_){}reject(e);}
+  });
+  if(clear)audioClips.clear();else for(const [key,row] of rows)audioClips.set(key,row);
+}
+$('audioImportBtn').onclick=()=>$('audioZipInput').click();
+$('audioZipInput').onchange=async()=>{
+  const input=$('audioZipInput'),file=input.files?.[0];input.value='';if(!file||audioBusy||!audioAvailable)return;
+  audioBusy=true;renderAudioStatus();$('audioStatus').textContent='音声ZIPを検証中… この画面を開いたままにしてください。';
+  try{
+    if(file.size>200*1024*1024)throw new Error('ZIPは200MB以下に分けてください。');
+    const pack=await validateAudioPack(await file.arrayBuffer());
+    $('audioStatus').textContent=`${pack.matched}枚の音声を保存中…`;
+    await writeAudioRows(pack.rows);
+    $('audioStatus').textContent=`登録完了：${pack.matched}枚・${pack.rows.size}音声。文章・ID不一致 ${pack.skipped}枚（未変更）。`;
+  }catch(err){console.error(err);$('audioStatus').textContent='登録できませんでした：'+(err.message||err)+'。既存カード・画像・履歴は変更していません。';}
+  finally{audioBusy=false;renderAudioStatus();}
+};
+$('audioMissingBtn').onclick=()=>{
+  const data=reviewExport();data.words=data.words.filter(w=>{const ja=getStudyPrompt(w),en=String(w.sentenceEn||'').trim();return ja&&en&&(!audioClips.has(audioKey('ja',ja))||!audioClips.has(audioKey('en',en)));});
+  if(data.words.length)downloadJson(data,'word-recall-audio-missing.json');
+};
+$('audioClearBtn').onclick=async()=>{
+  if(audioBusy||!confirm('AI音声だけ削除します。単語・画像・学習履歴は残ります。よろしいですか？'))return;
+  audioBusy=true;renderAudioStatus();try{await writeAudioRows(new Map(),true);$('audioStatus').textContent='AI音声を削除しました。';}catch(e){$('audioStatus').textContent='削除できませんでした。';}finally{audioBusy=false;renderAudioStatus();}
+};
+$('audioSpeed').onchange=()=>{state.settings=state.settings||{};state.settings.aiAudioSpeed=audioSpeed();persistState();};
+$('autoReplayJa').onclick=()=>{if(!session||session.mode!=='auto-sentence'||!isCurrentAuto(session.autoToken))return;const w=getWord(session.currentId);if(!w)return;if(session.autoPhase==='answer')playStudyAudio(getStudyPrompt(w),'ja');else showAutoSentence(w);};
+$('autoReplayEn').onclick=()=>{if(session?.autoPhase==='answer'&&isCurrentAuto(session.autoToken)){const w=getWord(session.currentId);if(w)playStudyAudio(w.sentenceEn,'en');}};
+
 async function init(){
   state=await loadState();
   const savedThink=Number(state.settings?.autoThinkSeconds||5);
@@ -1222,6 +1393,8 @@ async function init(){
     try{ await persistStateNow(); }
     catch(err){ console.warn('Japanese cloze target migration could not be persisted',err); }
   }
+  $('audioSpeed').value=String([0.75,0.85,1,1.15,1.25].includes(Number(state.settings?.aiAudioSpeed))?Number(state.settings.aiAudioSpeed):1);
+  await loadAudioClips();
   renderAll();
   appReady=true;
   document.querySelector('main').removeAttribute('inert');

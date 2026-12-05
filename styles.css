@@ -81,3 +81,13 @@
 
 /* v0.8.0 — instant composition */
 .sentence-mode-grid{grid-template-columns:1fr;margin-top:16px}.sentence-mode-card{max-width:none;text-align:left}.auto-prompt-label{text-align:center;font-size:12px;color:var(--muted);font-weight:700}.auto-explanation{text-align:left;margin-top:18px;padding:16px;background:white;border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere}.auto-explanation h3{font-size:15px;margin:0 0 10px}.auto-focus{font-size:22px;font-weight:850;color:#1e40af}.auto-core,.auto-why,.auto-natural-ja,.auto-alternatives{font-size:15px;line-height:1.65;white-space:pre-wrap;margin-top:10px}.auto-natural-ja,.auto-alternatives{font-size:13px;color:var(--muted)}.auto-explanation div:empty{display:none}.review-summary,.review-filter{font-size:13px;color:var(--muted);margin:12px 0;display:block}.word-en,.review-state{display:block;margin-top:5px;font-size:12px}.review-state{color:#475569}.form-grid label small{display:block;font-weight:400;color:var(--muted);line-height:1.5;margin-top:5px}.legacy-image{padding:12px;border:1px solid var(--line);border-radius:12px}.legacy-image summary{cursor:pointer;font-size:13px}.legacy-image label{display:block;margin:12px 0}
+
+/* v0.8.1 local AI audio */
+.audio-management{margin:12px 0;padding:16px;}
+.audio-management summary{font-weight:800;cursor:pointer;min-height:30px;}
+.audio-summary{font-weight:800;margin:10px 0;}
+.audio-note{font-size:13px;color:var(--muted,#64748b);overflow-wrap:anywhere;}
+.audio-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;}
+.audio-actions button{min-height:44px;}
+#autoReplayJa,#autoReplayEn{margin:8px auto;min-height:44px;}
+@media(max-width:640px){.audio-actions{flex-direction:column}.audio-actions button{width:100%}}

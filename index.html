@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="theme-color" content="#111827" />
   <title>Word Recall</title>
-  <link rel="stylesheet" href="styles.css?v=0.8.0" />
+  <link rel="stylesheet" href="styles.css?v=0.8.1" />
 </head>
 <body>
   <header class="app-header">
     <div>
       <div class="eyebrow">ENGLISH THINKING PRACTICE</div>
-      <h1>Word Recall <small class="app-version">v0.8.0</small></h1>
+      <h1>Word Recall <small class="app-version">v0.8.1</small></h1>
     </div>
     <nav>
       <button class="nav-btn active" data-view="home">学習</button>
@@ -65,8 +65,20 @@
             <option value="10" selected>10秒</option>
           </select>
         </label>
+        <label>音声再生速度<select id="audioSpeed"><option value="0.75">0.75倍</option><option value="0.85">0.85倍</option><option value="1" selected>標準</option><option value="1.15">1.15倍</option><option value="1.25">1.25倍</option></select></label>
         <small>0秒でも英文は消えず、判定を待ちます。○ / × を押すとすぐ次へ。</small>
       </div>
+      <details class="card audio-management" id="audioManagement">
+        <summary>🎧 AI音声管理</summary>
+        <p id="audioSummary" class="audio-summary">読み込み中…</p>
+        <p class="audio-note">日本語 Erinome / 英語 Rasalgethi。未登録時は端末音声を使用します。</p>
+        <div class="audio-actions"><button id="audioImportBtn" class="primary-btn" type="button" disabled>音声ZIP一括登録</button>
+        <input id="audioZipInput" type="file" accept=".zip,application/zip" hidden />
+        <button id="audioMissingBtn" class="ghost-btn" type="button" disabled>音声未登録分のJSON出力</button>
+        <button id="audioClearBtn" class="ghost-btn" type="button" disabled>AI音声だけ削除</button></div>
+        <p id="audioStatus" role="status" aria-live="polite" class="audio-note"></p>
+        <small>音声はこの端末に保存。元のZIPは別途保管してください。通常のバックアップJSONに音声は含まれません。</small>
+      </details>
       <div class="mode-grid sentence-mode-grid">
         <button class="mode-card sentence-mode-card" data-mode="auto-sentence">
           <div class="mode-icon">🎧</div>
@@ -104,6 +116,8 @@
           <p class="prompt-label">日本語を聞いて、英文を頭の中で作る</p>
           <div id="autoPromptLabel" class="auto-prompt-label"></div>
           <div id="autoSentenceJa" class="auto-sentence-ja"></div>
+          <button id="autoReplayJa" class="audio-replay-btn" type="button">🔊 日本語をもう一度</button>
+          <div id="autoAudioSource" class="audio-note" aria-live="polite"></div>
           <div id="autoThinkWrap" class="auto-think-wrap">
             <div id="autoPhaseLabel" class="auto-phase-label">英文を考える</div>
             <div id="autoCountdown" class="auto-countdown" aria-live="polite">5</div>
@@ -111,6 +125,7 @@
           <div id="autoEnglishWrap" class="auto-english-wrap hidden" aria-live="polite">
             <div class="auto-phase-label">答え</div>
             <div id="autoSentenceEn" class="auto-sentence-en"></div>
+            <button id="autoReplayEn" class="audio-replay-btn" type="button">🔊 英語をもう一度</button>
             <div id="autoAnswerTimer" class="auto-answer-timer"></div>
             <div class="auto-judge-label">頭の中で作った英文は？</div>
             <div class="auto-judge-actions">
@@ -235,11 +250,11 @@
       </div>
     </section>
     <section id="view-backup" class="view">
-      <div class="section-head"><div><h2>バックアップ</h2><p>登録内容と学習履歴をJSONファイルで保存・復元できます。画像も含まれます。</p></div></div>
+      <div class="section-head"><div><h2>バックアップ</h2><p>登録内容と学習履歴をJSONファイルで保存・復元できます。画像も含まれます。AI音声は別管理のため、音声ZIPも保管してください。</p></div></div>
       <div class="backup-grid">
         <div class="card"><h3>エクスポート</h3><p>現在の全データをファイルとして保存します。</p><button id="exportBtn" class="primary-btn">バックアップを書き出す</button></div>
         <div class="card"><h3>インポート</h3><p>以前のバックアップから復元します。現在のデータは置き換わります。</p><label class="file-btn">バックアップを選択<input id="importInput" type="file" accept="application/json" /></label></div>
-        <div class="card danger-card"><h3>全データ削除</h3><p>この端末に保存された単語と学習履歴をすべて削除します。</p><button id="resetBtn" class="danger-btn">全データを削除</button></div>
+        <div class="card danger-card"><h3>全データ削除</h3><p>この端末に保存された単語と画像・学習履歴をすべて削除します。AI音声はホームの音声管理から別途削除できます。</p><button id="resetBtn" class="danger-btn">全データを削除</button></div>
       </div>
     </section>
   </main>
@@ -266,6 +281,6 @@
     </form>
   </dialog>
   <div id="toast" class="toast hidden"></div>
-  <script src="app.js?v=0.8.0"></script>
+  <script src="app.js?v=0.8.1"></script>
 </body>
 </html>
